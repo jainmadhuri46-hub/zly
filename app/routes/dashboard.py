@@ -5,6 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func, select
+from app.models.click import Click
 
 from app.core.dependencies import get_db
 from app.core.security import decode_access_token as decode_jwt, get_current_user_from_cookie as get_current_user
@@ -294,6 +296,12 @@ async def links_list(
         return HTMLResponse('<tr><td colspan="6" style="text-align:center;padding:3rem 1rem;color:var(--zly-muted);font-family:Space Grotesk,sans-serif;font-size:0.7rem;letter-spacing:0.05em;">NO WORKSPACE</td></tr>')
     now = datetime.now(timezone.utc)
     links, total, has_next = await get_links(db, default_ws.id, page=1, page_size=50)
+    click_result = await db.execute(
+    select(Click.link_id, func.count(Click.id))
+    .where(Click.link_id.in_([link.id for link in links]))
+    .group_by(Click.link_id)
+)
+click_counts = dict(click_result.all())
     rows = []
     for link in links:
         badge_html = ''
@@ -323,7 +331,7 @@ async def links_list(
         rows.append(f'''<tr>
             <td style="max-width:12rem;"><code style="font-family:Space Mono,monospace;font-size:0.75rem;color:var(--zly-emerald);cursor:pointer;" onclick="copyToClipboard('/{h(link.short_code)}')">/{h(link.short_code)}</code></td>
             <td style="max-width:16rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{h(link.destination_url)}</td>
-            <td style="font-family:Space Mono,monospace;font-size:0.75rem;">{link.clicks or 0}</td>
+            <td style="font-family:Space Mono,monospace;font-size:0.75rem;">{click_counts.get(link.id, 0)}</td>
             <td>{badge_html}{health_badge}</td>
             <td style="font-family:Space Mono,monospace;font-size:0.7rem;color:var(--zly-muted);">{link.created_at.strftime('%Y-%m-%d') if link.created_at else ''}</td>
             <td style="text-align:right;white-space:nowrap;">
