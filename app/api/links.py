@@ -1,3 +1,4 @@
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
 from sqlalchemy import func, select
@@ -185,6 +186,103 @@ async def api_link_clicks(
         has_next=(offset + page_size) < total,
         items=items,
     )
+
+
+@router.get("/{link_id}/analytics")
+async def api_link_analytics(
+    link_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    link = await get_link_by_id(db, link_id)
+    if not link:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Link not found",
+        )
+
+    await verify_workspace_access(
+        db,
+        link.workspace_id,
+        current_user,
+        required_permission="analytics:view",
+    )
+
+    total_result = await db.execute(
+        select(func.count())
+        .select_from(Click)
+        .where(Click.link_id == link_id)
+    )
+    total_clicks = total_result.scalar() or 0
+
+    date_result = await db.execute(
+        select(
+            func.date(Click.timestamp).label("date"),
+            func.count().label("count"),
+        )
+        .where(Click.link_id == link_id)
+        .group_by(func.date(Click.timestamp))
+        .order_by(func.date(Click.timestamp))
+    )
+
+    clicks_over_time = [
+        {"date": str(row.date), "count": row.count}
+        for row in date_result.all()
+    ]
+
+    browser_result = await db.execute(
+        select(
+            func.coalesce(Click.browser, "Unknown").label("browser"),
+            func.count().label("count"),
+        )
+        .where(Click.link_id == link_id)
+        .group_by(func.coalesce(Click.browser, "Unknown"))
+        .order_by(func.count().desc())
+    )
+
+    browsers = [
+        {"browser": row.browser, "count": row.count}
+        for row in browser_result.all()
+    ]
+
+    device_result = await db.execute(
+        select(
+            func.coalesce(Click.device_type, "Unknown").label("device"),
+            func.count().label("count"),
+        )
+        .where(Click.link_id == link_id)
+        .group_by(func.coalesce(Click.device_type, "Unknown"))
+        .order_by(func.count().desc())
+    )
+
+    devices = [
+        {"device": row.device, "count": row.count}
+        for row in device_result.all()
+    ]
+
+    referrer_result = await db.execute(
+        select(
+            func.coalesce(Click.referrer_domain, "Direct").label("domain"),
+            func.count().label("count"),
+        )
+        .where(Click.link_id == link_id)
+        .group_by(func.coalesce(Click.referrer_domain, "Direct"))
+        .order_by(func.count().desc())
+        .limit(10)
+    )
+
+    top_referrers = [
+        {"domain": row.domain, "count": row.count}
+        for row in referrer_result.all()
+    ]
+
+    return {
+        "total_clicks": total_clicks,
+        "clicks_over_time": clicks_over_time,
+        "browsers": browsers,
+        "devices": devices,
+        "top_referrers": top_referrers,
+    }
 
 
 @router.post("/{link_id}/verify-password", response_model=PasswordVerifyResponse)
