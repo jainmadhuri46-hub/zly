@@ -297,11 +297,11 @@ async def links_list(
     now = datetime.now(timezone.utc)
     links, total, has_next = await get_links(db, default_ws.id, page=1, page_size=50)
     click_result = await db.execute(
-    select(Click.link_id, func.count(Click.id))
-    .where(Click.link_id.in_([link.id for link in links]))
-    .group_by(Click.link_id)
-)
-click_counts = dict(click_result.all())
+        select(Click.link_id, func.count(Click.id))
+        .where(Click.link_id.in_([link.id for link in links]))
+        .group_by(Click.link_id)
+    )
+    click_counts = dict(click_result.all())
     rows = []
     for link in links:
         badge_html = ''
