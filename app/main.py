@@ -1,8 +1,11 @@
+
 import os
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
@@ -101,6 +104,12 @@ app = FastAPI(
         {"name": "users", "description": "User profile and settings"},
         {"name": "sessions", "description": "Session management and revocation"},
     ],
+)
+
+app.mount(
+    "/static",
+    StaticFiles(directory=Path(__file__).resolve().parent / "static"),
+    name="static",
 )
 
 sentry_dsn = os.getenv("SENTRY_DSN", "")
