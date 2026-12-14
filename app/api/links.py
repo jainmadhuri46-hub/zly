@@ -1,7 +1,6 @@
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, literal_column
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -148,6 +147,7 @@ async def api_link_qrcode(
     if format == "svg":
         svg = generate_qr_svg(short_url, fill_color=fill_color, back_color=back_color)
         return Response(content=svg, media_type="image/svg+xml")
+
     png = generate_qr_png(short_url, box_size=box_size, fill_color=fill_color, back_color=back_color)
     return Response(content=png, media_type="image/png")
 
@@ -179,6 +179,7 @@ async def api_link_clicks(
         .limit(page_size)
     )
     items = [ClickResponse.model_validate(c) for c in result.scalars().all()]
+
     return PaginatedResponse(
         total=total,
         page=page,
@@ -230,13 +231,18 @@ async def api_link_analytics(
         for row in date_result.all()
     ]
 
+    unknown_value = literal_column("'Unknown'")
+    direct_value = literal_column("'Direct'")
+
+    browser_expression = func.coalesce(Click.browser, unknown_value)
+
     browser_result = await db.execute(
         select(
-            func.coalesce(Click.browser, "Unknown").label("browser"),
+            browser_expression.label("browser"),
             func.count().label("count"),
         )
         .where(Click.link_id == link_id)
-        .group_by(func.coalesce(Click.browser, "Unknown"))
+        .group_by(browser_expression)
         .order_by(func.count().desc())
     )
 
@@ -245,13 +251,15 @@ async def api_link_analytics(
         for row in browser_result.all()
     ]
 
+    device_expression = func.coalesce(Click.device_type, unknown_value)
+
     device_result = await db.execute(
         select(
-            func.coalesce(Click.device_type, "Unknown").label("device"),
+            device_expression.label("device"),
             func.count().label("count"),
         )
         .where(Click.link_id == link_id)
-        .group_by(func.coalesce(Click.device_type, "Unknown"))
+        .group_by(device_expression)
         .order_by(func.count().desc())
     )
 
@@ -260,13 +268,15 @@ async def api_link_analytics(
         for row in device_result.all()
     ]
 
+    referrer_expression = func.coalesce(Click.referrer_domain, direct_value)
+
     referrer_result = await db.execute(
         select(
-            func.coalesce(Click.referrer_domain, "Direct").label("domain"),
+            referrer_expression.label("domain"),
             func.count().label("count"),
         )
         .where(Click.link_id == link_id)
-        .group_by(func.coalesce(Click.referrer_domain, "Direct"))
+        .group_by(referrer_expression)
         .order_by(func.count().desc())
         .limit(10)
     )
@@ -293,18 +303,36 @@ async def api_verify_link_password(
     db: AsyncSession = Depends(get_db),
 ):
     from app.core.rate_limiter import _check_rate_limit, ZONES
+
     zone = "_pw_verify"
     if zone not in ZONES:
         ZONES[zone] = {"max": 5, "window": 60}
-    client_ip = request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or (request.client.host if request.client else "unknown")
+
+    client_ip = request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or (
+        request.client.host if request.client else "unknown"
+    )
+
     allowed, _, _ = await _check_rate_limit(f"rl:pw:{client_ip}:{link_id}", zone)
     if not allowed:
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many password attempts")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many password attempts",
+        )
+
     link = await get_link_by_id(db, link_id)
     if not link:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Link not found")
+
     if not link.password_hash:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Link is not password protected")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Link is not password protected",
+        )
+
     if not verify_password(data.password, link.password_hash):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid password")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid password",
+        )
+
     return PasswordVerifyResponse(destination_url=link.destination_url)
