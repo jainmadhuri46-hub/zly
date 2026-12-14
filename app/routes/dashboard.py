@@ -1077,7 +1077,8 @@ async def admin_audit_logs_list(
 
 @router.get("/dashboard/top-links", response_class=HTMLResponse)
 async def top_links_html(
-    request: Request,
+    
+request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1085,11 +1086,26 @@ async def top_links_html(
     default_ws = workspaces[0] if workspaces else None
     if not default_ws:
         return HTMLResponse('<div style="text-align:center;padding:2rem;color:var(--zly-muted);">NO WORKSPACE</div>')
+
     from app.services.link_service import get_links
     links, total, has_next = await get_links(db, default_ws.id, page=1, page_size=10)
-    sorted_links = sorted(links, key=lambda l: l.clicks or 0, reverse=True)
+
+    click_result = await db.execute(
+        select(Click.link_id, func.count(Click.id))
+        .where(Click.link_id.in_([link.id for link in links]))
+        .group_by(Click.link_id)
+    )
+    click_counts = dict(click_result.all())
+
+    sorted_links = sorted(
+        links,
+        key=lambda link: click_counts.get(link.id, 0),
+        reverse=True
+    )
+
     if not sorted_links:
         return HTMLResponse('<div style="text-align:center;padding:2rem;color:var(--zly-muted);font-family:Space Grotesk,sans-serif;font-size:0.7rem;">No links yet.</div>')
+
     rows = []
     for i, link in enumerate(sorted_links[:10]):
         rows.append(f'''<div style="display:flex;justify-content:space-between;align-items:center;padding:0.6rem 0;border-bottom:1px solid var(--zly-line);">
@@ -1098,10 +1114,11 @@ async def top_links_html(
                 <code style="font-family:Space Mono,monospace;font-size:0.7rem;color:var(--zly-emerald);">/{h(link.short_code)}</code>
             </div>
             <div style="display:flex;align-items:center;gap:1rem;">
-                <span style="font-family:Space Mono,monospace;font-size:0.65rem;color:var(--zly-cream);">{link.clicks or 0} clicks</span>
+                <span style="font-family:Space Mono,monospace;font-size:0.65rem;color:var(--zly-cream);">{click_counts.get(link.id, 0)} clicks</span>
                 <a href="/dashboard/links/{link.id}" class="zly-btn zly-btn-secondary" style="font-size:0.55rem;padding:0.2rem 0.5rem;">View</a>
             </div>
         </div>''')
+
     return HTMLResponse(
         f'<div class="zly-card" style="padding:1rem;"><h3 style="font-size:0.65rem;letter-spacing:0.12em;color:var(--zly-muted);margin-bottom:0.5rem;">Top Links by Clicks</h3>{"".join(rows)}</div>'
     )
